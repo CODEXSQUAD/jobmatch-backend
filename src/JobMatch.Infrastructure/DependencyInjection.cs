@@ -1,6 +1,12 @@
+using JobMatch.Application.Applications;
+using JobMatch.Application.Employers;
+using JobMatch.Application.Resumes;
 using JobMatch.Application.Vacancies;
+using JobMatch.Infrastructure.Applications;
+using JobMatch.Infrastructure.Employers;
 using JobMatch.Infrastructure.Identity;
 using JobMatch.Infrastructure.Persistence;
+using JobMatch.Infrastructure.Resumes;
 using JobMatch.Infrastructure.Vacancies;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
@@ -29,6 +35,9 @@ public static class DependencyInjection
             options.UseNpgsql(connectionString));
 
         services.AddScoped<IVacancyCatalog, VacancyCatalog>();
+        services.AddScoped<IResumeService, ResumeService>();
+        services.AddScoped<IEmployerService, EmployerService>();
+        services.AddScoped<IApplicationService, ApplicationService>();
 
         services
             .AddIdentityCore<ApplicationUser>(options =>

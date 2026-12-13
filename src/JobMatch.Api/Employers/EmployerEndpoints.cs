@@ -1,9 +1,7 @@
-using JobMatch.Api.Auth;
-using JobMatch.Domain;
+using JobMatch.Api.Common;
+using JobMatch.Application.Employers;
 using JobMatch.Infrastructure.Identity;
-using JobMatch.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.EntityFrameworkCore;
 
 namespace JobMatch.Api.Employers;
 
@@ -14,7 +12,7 @@ public static class EmployerEndpoints
         endpoints.MapGet("/api/vacancies/{vacancyId:guid}", GetPublishedVacancyAsync)
             .WithTags("Vacancies")
             .WithName("getVacancy")
-            .Produces<VacancyResponse>();
+            .Produces<VacancyDetailDto>();
 
         var employer = endpoints.MapGroup("/api").RequireAuthorization("Employer");
         employer.MapGet("/company/me", GetCompanyAsync).WithTags("Company").WithName("getMyCompany");
@@ -27,151 +25,93 @@ public static class EmployerEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> GetPublishedVacancyAsync(Guid vacancyId, JobMatchDbContext dbContext)
+    private static async Task<IResult> GetPublishedVacancyAsync(
+        Guid vacancyId,
+        IEmployerService employerService,
+        CancellationToken cancellationToken) =>
+        (await employerService.GetPublishedVacancyAsync(vacancyId, cancellationToken)).ToHttpResult();
+
+    private static async Task<IResult> GetCompanyAsync(
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var vacancy = await dbContext.Vacancies.Include(item => item.Company)
-            .SingleOrDefaultAsync(item => item.Id == vacancyId && item.Status == VacancyStatus.Published);
-        return vacancy is null
-            ? Results.NotFound(new ApiError("vacancy_not_found", "Опубликованная вакансия не найдена."))
-            : Results.Ok(ToResponse(vacancy));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        return (await employerService.GetMyCompanyAsync(userId, cancellationToken)).ToHttpResult();
     }
 
-    private static async Task<IResult> GetCompanyAsync(HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> PutCompanyAsync(
+        UpsertCompanyCommand input,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var company = await FindCompanyAsync(context, users, dbContext);
-        return company is null
-            ? Results.NotFound(new ApiError("company_not_found", "Компания ещё не заполнена."))
-            : Results.Ok(ToResponse(company));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        return (await employerService.UpsertMyCompanyAsync(userId, input, cancellationToken)).ToHttpResult();
     }
 
-    private static async Task<IResult> PutCompanyAsync(CompanyInput input, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> ListVacanciesAsync(
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var validation = ValidateCompany(input);
-        if (validation is not null) return Results.BadRequest(new ApiError("validation_error", validation));
-        if (!Guid.TryParse(users.GetUserId(context.User), out var userId)) return Results.Unauthorized();
-
-        var company = await FindCompanyAsync(context, users, dbContext);
-        if (company is null)
-        {
-            company = new Company();
-            company.Member = new CompanyMember { Company = company, UserId = userId };
-            dbContext.Companies.Add(company);
-        }
-        company.UpdateDetails(input.Name, input.Description, input.City);
-        await dbContext.SaveChangesAsync();
-        return Results.Ok(ToResponse(company));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Ok(Array.Empty<VacancyDetailDto>());
+        var vacancies = await employerService.ListMyVacanciesAsync(userId, cancellationToken);
+        return Results.Ok(vacancies);
     }
 
-    private static async Task<IResult> ListVacanciesAsync(HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> CreateVacancyAsync(
+        UpsertVacancyCommand input,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var company = await FindCompanyAsync(context, users, dbContext);
-        if (company is null) return Results.Ok(Array.Empty<VacancyResponse>());
-        var vacancies = await dbContext.Vacancies.Include(item => item.Company)
-            .Where(item => item.CompanyId == company.Id)
-            .OrderByDescending(item => item.CreatedAt)
-            .ToListAsync();
-        return Results.Ok(vacancies.Select(ToResponse));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        var result = await employerService.CreateVacancyAsync(userId, input, cancellationToken);
+        return result.ToHttpResult(vacancy => $"/api/vacancies/{vacancy.Id}");
     }
 
-    private static async Task<IResult> CreateVacancyAsync(VacancyInput input, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> UpdateVacancyAsync(
+        Guid vacancyId,
+        UpsertVacancyCommand input,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var validation = ValidateVacancy(input);
-        if (validation is not null) return Results.BadRequest(new ApiError("validation_error", validation));
-        var company = await FindCompanyAsync(context, users, dbContext);
-        if (company is null) return Results.Conflict(new ApiError("company_required", "Сначала заполните компанию."));
-        var vacancy = new Vacancy { Company = company, CompanyId = company.Id };
-        vacancy.UpdateDraft(input.Title, input.Description, input.Requirements, input.City, input.WorkFormat, input.SalaryFrom, input.SalaryTo);
-        dbContext.Vacancies.Add(vacancy);
-        await dbContext.SaveChangesAsync();
-        return Results.Created($"/api/vacancies/{vacancy.Id}", ToResponse(vacancy));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        return (await employerService.UpdateVacancyAsync(userId, vacancyId, input, cancellationToken)).ToHttpResult();
     }
 
-    private static async Task<IResult> UpdateVacancyAsync(Guid vacancyId, VacancyInput input, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> PublishVacancyAsync(
+        Guid vacancyId,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var validation = ValidateVacancy(input);
-        if (validation is not null) return Results.BadRequest(new ApiError("validation_error", validation));
-        var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
-        if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        try
-        {
-            vacancy.UpdateDraft(input.Title, input.Description, input.Requirements, input.City, input.WorkFormat, input.SalaryFrom, input.SalaryTo);
-        }
-        catch (DomainRuleException ex)
-        {
-            return Results.Conflict(new ApiError(ex.Code, ex.Message));
-        }
-
-        await dbContext.SaveChangesAsync();
-        return Results.Ok(ToResponse(vacancy));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        return (await employerService.PublishVacancyAsync(userId, vacancyId, cancellationToken)).ToHttpResult();
     }
 
-    private static async Task<IResult> PublishVacancyAsync(Guid vacancyId, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
+    private static async Task<IResult> CloseVacancyAsync(
+        Guid vacancyId,
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        IEmployerService employerService,
+        CancellationToken cancellationToken)
     {
-        var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
-        if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        try
-        {
-            vacancy.Publish();
-        }
-        catch (DomainRuleException ex)
-        {
-            return Results.Conflict(new ApiError(ex.Code, ex.Message));
-        }
-
-        await dbContext.SaveChangesAsync();
-        return Results.Ok(ToResponse(vacancy));
+        if (!TryGetUserId(context, users, out var userId)) return Results.Unauthorized();
+        return (await employerService.CloseVacancyAsync(userId, vacancyId, cancellationToken)).ToHttpResult();
     }
 
-    private static async Task<IResult> CloseVacancyAsync(Guid vacancyId, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
-    {
-        var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
-        if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        try
-        {
-            vacancy.Close();
-        }
-        catch (DomainRuleException ex)
-        {
-            return Results.Conflict(new ApiError(ex.Code, ex.Message));
-        }
-
-        await dbContext.SaveChangesAsync();
-        return Results.Ok(ToResponse(vacancy));
-    }
-
-    private static async Task<Company?> FindCompanyAsync(HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
-    {
-        if (!Guid.TryParse(users.GetUserId(context.User), out var userId)) return null;
-        return await dbContext.Companies.Include(item => item.Member)
-            .SingleOrDefaultAsync(item => item.Member != null && item.Member.UserId == userId);
-    }
-
-    private static async Task<Vacancy?> FindOwnedVacancyAsync(Guid id, HttpContext context, UserManager<ApplicationUser> users, JobMatchDbContext dbContext)
-    {
-        var company = await FindCompanyAsync(context, users, dbContext);
-        if (company is null) return null;
-        return await dbContext.Vacancies.Include(item => item.Company)
-            .SingleOrDefaultAsync(item => item.Id == id && item.CompanyId == company.Id);
-    }
-
-    private static string? ValidateCompany(CompanyInput input) =>
-        string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 200 ? "Укажите название компании длиной до 200 символов." :
-        string.IsNullOrWhiteSpace(input.Description) ? "Добавьте описание компании." :
-        string.IsNullOrWhiteSpace(input.City) || input.City.Trim().Length > 120 ? "Укажите город длиной до 120 символов." : null;
-
-    private static string? ValidateVacancy(VacancyInput input) =>
-        string.IsNullOrWhiteSpace(input.Title) || input.Title.Trim().Length > 200 ? "Укажите название вакансии длиной до 200 символов." :
-        string.IsNullOrWhiteSpace(input.Description) ? "Добавьте описание вакансии." :
-        string.IsNullOrWhiteSpace(input.Requirements) ? "Добавьте требования." :
-        string.IsNullOrWhiteSpace(input.City) || input.City.Trim().Length > 120 ? "Укажите город длиной до 120 символов." :
-        input.SalaryFrom < 0 || input.SalaryTo < 0 || (input.SalaryFrom is not null && input.SalaryTo is not null && input.SalaryFrom > input.SalaryTo) ? "Проверьте диапазон зарплаты." : null;
-
-    private static CompanyResponse ToResponse(Company company) => new(company.Id, company.Name, company.Description, company.City);
-    private static VacancyResponse ToResponse(Vacancy vacancy) => new(vacancy.Id, vacancy.Title, vacancy.Description, vacancy.Requirements, vacancy.City, vacancy.WorkFormat, vacancy.SalaryFrom, vacancy.SalaryTo, vacancy.Status.ToString(), new CompanySummary(vacancy.CompanyId, vacancy.Company.Name), vacancy.PublishedAt);
+    private static bool TryGetUserId(
+        HttpContext context,
+        UserManager<ApplicationUser> users,
+        out Guid userId) =>
+        Guid.TryParse(users.GetUserId(context.User), out userId);
 }
-
-public sealed record CompanyInput(string Name, string Description, string City);
-public sealed record CompanyResponse(Guid Id, string Name, string Description, string City);
-public sealed record VacancyInput(string Title, string Description, string Requirements, string City, WorkFormat WorkFormat, int? SalaryFrom, int? SalaryTo);
-public sealed record VacancyResponse(Guid Id, string Title, string Description, string Requirements, string City, WorkFormat WorkFormat, int? SalaryFrom, int? SalaryTo, string Status, CompanySummary Company, DateTimeOffset? PublishedAt);
-public sealed record CompanySummary(Guid Id, string Name);
