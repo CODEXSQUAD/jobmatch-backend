@@ -258,27 +258,21 @@ public static class DemoDataSeeder
             Requirements = "Требования уточняются.",
             City = "Москва",
             WorkFormat = WorkFormat.Hybrid,
-            Status = VacancyStatus.Draft,
             CreatedAt = SeededAt.AddDays(7),
             UpdatedAt = SeededAt.AddDays(7)
         },
-        new()
-        {
-            Id = DemoIds.ClosedVacancy,
-            CompanyId = DemoIds.VolgaAnalyticsCompany,
-            Title = "Product Manager (закрыта)",
-            Description = "Закрытая вакансия для проверки активного каталога.",
-            Requirements = "Опыт управления цифровым продуктом.",
-            City = "Казань",
-            WorkFormat = WorkFormat.Hybrid,
-            SalaryFrom = 150_000,
-            SalaryTo = 220_000,
-            Status = VacancyStatus.Closed,
-            PublishedAt = SeededAt.AddDays(-1),
-            ClosedAt = SeededAt.AddDays(7),
-            CreatedAt = SeededAt.AddDays(-2),
-            UpdatedAt = SeededAt.AddDays(7)
-        }
+        ClosedVacancy(
+            DemoIds.ClosedVacancy,
+            DemoIds.VolgaAnalyticsCompany,
+            "Product Manager (закрыта)",
+            "Закрытая вакансия для проверки активного каталога.",
+            "Опыт управления цифровым продуктом.",
+            "Казань",
+            WorkFormat.Hybrid,
+            150_000,
+            220_000,
+            SeededAt.AddDays(-1),
+            SeededAt.AddDays(7))
     ];
 
     private static Vacancy PublishedVacancy(
@@ -291,8 +285,9 @@ public static class DemoDataSeeder
         WorkFormat workFormat,
         int? salaryFrom,
         int? salaryTo,
-        DateTimeOffset publishedAt) =>
-        new()
+        DateTimeOffset publishedAt)
+    {
+        var vacancy = new Vacancy
         {
             Id = id,
             CompanyId = companyId,
@@ -303,11 +298,39 @@ public static class DemoDataSeeder
             WorkFormat = workFormat,
             SalaryFrom = salaryFrom,
             SalaryTo = salaryTo,
-            Status = VacancyStatus.Published,
-            PublishedAt = publishedAt,
             CreatedAt = publishedAt.AddDays(-1),
-            UpdatedAt = publishedAt
         };
+        vacancy.Publish(publishedAt);
+        return vacancy;
+    }
+
+    private static Vacancy ClosedVacancy(
+        Guid id,
+        Guid companyId,
+        string title,
+        string description,
+        string requirements,
+        string city,
+        WorkFormat workFormat,
+        int? salaryFrom,
+        int? salaryTo,
+        DateTimeOffset publishedAt,
+        DateTimeOffset closedAt)
+    {
+        var vacancy = PublishedVacancy(
+            id,
+            companyId,
+            title,
+            description,
+            requirements,
+            city,
+            workFormat,
+            salaryFrom,
+            salaryTo,
+            publishedAt);
+        vacancy.Close(closedAt);
+        return vacancy;
+    }
 
     private static Skill[] CreateSkills() =>
     [

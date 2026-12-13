@@ -70,7 +70,7 @@ public static class ApplicationEndpoints
             return Results.Conflict(new ApiError("application_already_exists", "Вы уже откликались на эту вакансию."));
 
         var vacancy = await dbContext.Vacancies.SingleOrDefaultAsync(item => item.Id == vacancyId);
-        if (vacancy is null || vacancy.Status != VacancyStatus.Published)
+        if (vacancy is null || !vacancy.CanAcceptApplications)
             return Results.NotFound(new ApiError("vacancy_not_found", "Опубликованная вакансия не найдена."));
 
         var account = profile.CreditAccount;
@@ -78,20 +78,7 @@ public static class ApplicationEndpoints
             return Results.Conflict(new ApiError("credit_account_not_found", "Счёт откликов не найден."));
 
         var today = MoscowToday();
-        if (account.PeriodDate != today)
-        {
-            account.PeriodDate = today;
-            account.Balance = account.DailyLimit;
-            account.Version++;
-            account.Transactions.Add(new CreditTransaction
-            {
-                Type = CreditTransactionType.DailyReset,
-                Amount = account.DailyLimit,
-                Reason = "daily_reset",
-            });
-        }
-        if (account.Balance <= 0)
-            return Results.Conflict(new ApiError("credit_limit_exhausted", "Лимит откликов на сегодня исчерпан."));
+        account.ResetIfNeeded(today);
 
         var snapshot = Snapshot(profile);
         var application = new JobApplication
@@ -107,17 +94,15 @@ public static class ApplicationEndpoints
             ResumeSnapshot = ResumeSnapshotJson.Serialize(snapshot),
             SnapshotVersion = ResumeSnapshotJson.CurrentVersion,
         };
-        account.Balance--;
-        account.Version++;
-        account.UpdatedAt = DateTimeOffset.UtcNow;
-        var debit = new CreditTransaction
+        CreditTransaction debit;
+        try
         {
-            CreditAccount = account,
-            Application = application,
-            Type = CreditTransactionType.Debit,
-            Amount = 1,
-            Reason = "application",
-        };
+            debit = account.DebitForApplication(application);
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
 
         await using var transaction = dbContext.Database.IsRelational()
             ? await dbContext.Database.BeginTransactionAsync()
@@ -163,10 +148,14 @@ public static class ApplicationEndpoints
             .SingleOrDefaultAsync(item => item.Id == applicationId && item.CandidateProfileId == profile.Id);
         if (application is null)
             return Results.NotFound(new ApiError("application_not_found", "Отклик не найден."));
-        if (application.Status is ApplicationStatus.Rejected or ApplicationStatus.Withdrawn)
-            return Results.Conflict(new ApiError("invalid_application_status", "Этот отклик уже находится в конечном статусе."));
-        application.Status = ApplicationStatus.Withdrawn;
-        application.UpdatedAt = DateTimeOffset.UtcNow;
+        try
+        {
+            application.Withdraw();
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(application));
     }
@@ -180,7 +169,7 @@ public static class ApplicationEndpoints
         var account = profile?.CreditAccount;
         if (account is null) return Results.NotFound(new ApiError("credit_account_not_found", "Счёт откликов не найден."));
         var today = MoscowToday();
-        var balance = account.PeriodDate == today ? account.Balance : account.DailyLimit;
+        var balance = account.GetAvailableBalance(today);
         return Results.Ok(new CreditBalanceResponse(today, balance, account.DailyLimit));
     }
 
@@ -218,18 +207,15 @@ public static class ApplicationEndpoints
         if (application is null)
             return Results.NotFound(new ApiError("application_not_found", "Отклик не найден."));
 
-        var allowed = (application.Status, target) switch
+        try
         {
-            (ApplicationStatus.Submitted, ApplicationStatus.Viewed) => true,
-            (ApplicationStatus.Submitted or ApplicationStatus.Viewed, ApplicationStatus.Invited) => true,
-            (ApplicationStatus.Submitted or ApplicationStatus.Viewed or ApplicationStatus.Invited, ApplicationStatus.Rejected) => true,
-            _ => false,
-        };
-        if (!allowed)
-            return Results.Conflict(new ApiError("invalid_application_status", "Недопустимый переход статуса отклика."));
+            application.TransitionTo(target);
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
 
-        application.Status = target;
-        application.UpdatedAt = DateTimeOffset.UtcNow;
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(application));
     }

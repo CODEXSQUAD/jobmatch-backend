@@ -135,8 +135,9 @@ public sealed class VacancyCatalogTests
         VacancyStatus status,
         int? publishedDay,
         string city = "Москва",
-        WorkFormat workFormat = WorkFormat.Hybrid) =>
-        new()
+        WorkFormat workFormat = WorkFormat.Hybrid)
+    {
+        var vacancy = new Vacancy
         {
             Id = Guid.NewGuid(),
             Company = company,
@@ -146,9 +147,21 @@ public sealed class VacancyCatalogTests
             Requirements = "Требования",
             City = city,
             WorkFormat = workFormat,
-            Status = status,
-            PublishedAt = publishedDay is null
-                ? null
-                : new DateTimeOffset(2026, 9, publishedDay.Value, 9, 0, 0, TimeSpan.Zero)
         };
+
+        if (status is VacancyStatus.Published or VacancyStatus.Closed)
+        {
+            var publishedAt = publishedDay is null
+                ? new DateTimeOffset(2026, 9, 1, 9, 0, 0, TimeSpan.Zero)
+                : new DateTimeOffset(2026, 9, publishedDay.Value, 9, 0, 0, TimeSpan.Zero);
+            vacancy.Publish(publishedAt);
+
+            if (status == VacancyStatus.Closed)
+            {
+                vacancy.Close(publishedAt.AddHours(1));
+            }
+        }
+
+        return vacancy;
+    }
 }

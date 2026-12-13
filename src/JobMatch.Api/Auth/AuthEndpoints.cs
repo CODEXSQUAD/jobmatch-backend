@@ -82,12 +82,10 @@ public static class AuthEndpoints
 
         if (role == UserRole.Candidate)
         {
-            var profile = new CandidateProfile { UserId = user.Id };
-            profile.CreditAccount = new CreditAccount
+            var profile = new CandidateProfile
             {
-                PeriodDate = DateOnly.FromDateTime(DateTime.UtcNow),
-                Balance = 5,
-                DailyLimit = 5,
+                UserId = user.Id,
+                CreditAccount = CreditAccount.Create(DateOnly.FromDateTime(DateTime.UtcNow)),
             };
             dbContext.CandidateProfiles.Add(profile);
             await dbContext.SaveChangesAsync();
