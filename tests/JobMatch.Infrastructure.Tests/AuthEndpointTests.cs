@@ -202,7 +202,7 @@ public sealed class AuthEndpointTests : IClassFixture<WebApplicationFactory<Prog
             var dbContext = scope.ServiceProvider.GetRequiredService<JobMatchDbContext>();
             var company = new Company { Name = "Компания", Description = "Описание", City = "Москва" };
             dbContext.Add(company);
-            dbContext.Add(new Vacancy
+            var vacancy = new Vacancy
             {
                 Id = vacancyId,
                 Company = company,
@@ -211,9 +211,9 @@ public sealed class AuthEndpointTests : IClassFixture<WebApplicationFactory<Prog
                 Requirements = "Требования",
                 City = "Москва",
                 WorkFormat = WorkFormat.Hybrid,
-                Status = VacancyStatus.Published,
-                PublishedAt = DateTimeOffset.UtcNow,
-            });
+            };
+            vacancy.Publish(DateTimeOffset.UtcNow);
+            dbContext.Add(vacancy);
             await dbContext.SaveChangesAsync();
         }
 

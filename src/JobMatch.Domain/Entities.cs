@@ -82,6 +82,14 @@ public sealed class Company
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public CompanyMember? Member { get; set; }
     public ICollection<Vacancy> Vacancies { get; set; } = [];
+
+    public void UpdateDetails(string name, string description, string city, DateTimeOffset? now = null)
+    {
+        Name = name.Trim();
+        Description = description.Trim();
+        City = city.Trim();
+        UpdatedAt = now ?? DateTimeOffset.UtcNow;
+    }
 }
 
 public sealed class CompanyMember
@@ -105,14 +113,67 @@ public sealed class Vacancy
     public WorkFormat WorkFormat { get; set; }
     public int? SalaryFrom { get; set; }
     public int? SalaryTo { get; set; }
-    public VacancyStatus Status { get; set; } = VacancyStatus.Draft;
-    public DateTimeOffset? PublishedAt { get; set; }
-    public DateTimeOffset? ClosedAt { get; set; }
+    public VacancyStatus Status { get; private set; } = VacancyStatus.Draft;
+    public DateTimeOffset? PublishedAt { get; private set; }
+    public DateTimeOffset? ClosedAt { get; private set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public Company Company { get; set; } = null!;
     public ICollection<VacancySkill> VacancySkills { get; set; } = [];
     public ICollection<JobApplication> Applications { get; set; } = [];
+
+    public bool CanAcceptApplications => Status == VacancyStatus.Published;
+
+    public void UpdateDraft(
+        string title,
+        string description,
+        string requirements,
+        string city,
+        WorkFormat workFormat,
+        int? salaryFrom,
+        int? salaryTo,
+        DateTimeOffset? now = null)
+    {
+        if (Status != VacancyStatus.Draft)
+        {
+            throw new DomainRuleException("vacancy_not_draft", "Редактировать можно только черновик.");
+        }
+
+        Title = title.Trim();
+        Description = description.Trim();
+        Requirements = requirements.Trim();
+        City = city.Trim();
+        WorkFormat = workFormat;
+        SalaryFrom = salaryFrom;
+        SalaryTo = salaryTo;
+        UpdatedAt = now ?? DateTimeOffset.UtcNow;
+    }
+
+    public void Publish(DateTimeOffset? now = null)
+    {
+        if (Status != VacancyStatus.Draft)
+        {
+            throw new DomainRuleException("invalid_vacancy_status", "Опубликовать можно только черновик.");
+        }
+
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        Status = VacancyStatus.Published;
+        PublishedAt = timestamp;
+        UpdatedAt = timestamp;
+    }
+
+    public void Close(DateTimeOffset? now = null)
+    {
+        if (Status != VacancyStatus.Published)
+        {
+            throw new DomainRuleException("invalid_vacancy_status", "Закрыть можно только опубликованную вакансию.");
+        }
+
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        Status = VacancyStatus.Closed;
+        ClosedAt = timestamp;
+        UpdatedAt = timestamp;
+    }
 }
 
 public sealed class VacancySkill
@@ -130,7 +191,7 @@ public sealed class JobApplication
     public Guid ResumeId { get; set; }
     public Guid VacancyId { get; set; }
     public string IdempotencyKey { get; set; } = string.Empty;
-    public ApplicationStatus Status { get; set; } = ApplicationStatus.Submitted;
+    public ApplicationStatus Status { get; private set; } = ApplicationStatus.Submitted;
     public string? CoverLetter { get; set; }
     public JsonDocument ResumeSnapshot { get; set; } = null!;
     public int SnapshotVersion { get; set; } = 1;
@@ -139,19 +200,130 @@ public sealed class JobApplication
     public CandidateProfile CandidateProfile { get; set; } = null!;
     public Resume Resume { get; set; } = null!;
     public Vacancy Vacancy { get; set; } = null!;
+
+    public void Withdraw(DateTimeOffset? now = null)
+    {
+        if (Status is ApplicationStatus.Rejected or ApplicationStatus.Withdrawn)
+        {
+            throw new DomainRuleException(
+                "invalid_application_status",
+                "Этот отклик уже находится в конечном статусе.");
+        }
+
+        Status = ApplicationStatus.Withdrawn;
+        UpdatedAt = now ?? DateTimeOffset.UtcNow;
+    }
+
+    public void TransitionTo(ApplicationStatus target, DateTimeOffset? now = null)
+    {
+        var allowed = (Status, target) switch
+        {
+            (ApplicationStatus.Submitted, ApplicationStatus.Viewed) => true,
+            (ApplicationStatus.Submitted or ApplicationStatus.Viewed, ApplicationStatus.Invited) => true,
+            (ApplicationStatus.Submitted or ApplicationStatus.Viewed or ApplicationStatus.Invited, ApplicationStatus.Rejected) => true,
+            _ => false,
+        };
+
+        if (!allowed)
+        {
+            throw new DomainRuleException(
+                "invalid_application_status",
+                "Недопустимый переход статуса отклика.");
+        }
+
+        Status = target;
+        UpdatedAt = now ?? DateTimeOffset.UtcNow;
+    }
 }
 
 public sealed class CreditAccount
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CandidateProfileId { get; set; }
-    public DateOnly PeriodDate { get; set; }
-    public int Balance { get; set; }
-    public int DailyLimit { get; set; }
-    public int Version { get; set; }
-    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateOnly PeriodDate { get; private set; }
+    public int Balance { get; private set; }
+    public int DailyLimit { get; private set; }
+    public int Version { get; private set; }
+    public DateTimeOffset UpdatedAt { get; private set; } = DateTimeOffset.UtcNow;
     public CandidateProfile CandidateProfile { get; set; } = null!;
     public ICollection<CreditTransaction> Transactions { get; set; } = [];
+
+    private CreditAccount()
+    {
+    }
+
+    public static CreditAccount Create(DateOnly periodDate, int dailyLimit = 5, int? initialBalance = null, DateTimeOffset? now = null)
+    {
+        if (dailyLimit <= 0)
+        {
+            throw new DomainRuleException("invalid_credit_limit", "Дневной лимит должен быть больше нуля.");
+        }
+
+        var balance = initialBalance ?? dailyLimit;
+        if (balance < 0 || balance > dailyLimit)
+        {
+            throw new DomainRuleException("invalid_credit_balance", "Баланс откликов должен быть в пределах от 0 до дневного лимита.");
+        }
+
+        return new CreditAccount
+        {
+            PeriodDate = periodDate,
+            DailyLimit = dailyLimit,
+            Balance = balance,
+            UpdatedAt = now ?? DateTimeOffset.UtcNow,
+        };
+    }
+
+    public int GetAvailableBalance(DateOnly today) =>
+        PeriodDate == today ? Balance : DailyLimit;
+
+    public CreditTransaction? ResetIfNeeded(DateOnly today, DateTimeOffset? now = null)
+    {
+        if (PeriodDate == today)
+        {
+            return null;
+        }
+
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        PeriodDate = today;
+        Balance = DailyLimit;
+        Version++;
+        UpdatedAt = timestamp;
+
+        var resetTransaction = new CreditTransaction
+        {
+            CreditAccount = this,
+            Type = CreditTransactionType.DailyReset,
+            Amount = DailyLimit,
+            Reason = "daily_reset",
+            CreatedAt = timestamp,
+        };
+        Transactions.Add(resetTransaction);
+        return resetTransaction;
+    }
+
+    public CreditTransaction DebitForApplication(JobApplication application, DateTimeOffset? now = null)
+    {
+        if (Balance <= 0)
+        {
+            throw new DomainRuleException("credit_limit_exhausted", "Лимит откликов на сегодня исчерпан.");
+        }
+
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        Balance--;
+        Version++;
+        UpdatedAt = timestamp;
+
+        return new CreditTransaction
+        {
+            CreditAccount = this,
+            Application = application,
+            Type = CreditTransactionType.Debit,
+            Amount = 1,
+            Reason = "application",
+            CreatedAt = timestamp,
+        };
+    }
 }
 
 public sealed class CreditTransaction

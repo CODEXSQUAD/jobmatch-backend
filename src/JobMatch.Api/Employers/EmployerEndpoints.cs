@@ -57,10 +57,7 @@ public static class EmployerEndpoints
             company.Member = new CompanyMember { Company = company, UserId = userId };
             dbContext.Companies.Add(company);
         }
-        company.Name = input.Name.Trim();
-        company.Description = input.Description.Trim();
-        company.City = input.City.Trim();
-        company.UpdatedAt = DateTimeOffset.UtcNow;
+        company.UpdateDetails(input.Name, input.Description, input.City);
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(company));
     }
@@ -82,8 +79,8 @@ public static class EmployerEndpoints
         if (validation is not null) return Results.BadRequest(new ApiError("validation_error", validation));
         var company = await FindCompanyAsync(context, users, dbContext);
         if (company is null) return Results.Conflict(new ApiError("company_required", "Сначала заполните компанию."));
-        var vacancy = new Vacancy { Company = company, CompanyId = company.Id, Status = VacancyStatus.Draft };
-        Apply(input, vacancy);
+        var vacancy = new Vacancy { Company = company, CompanyId = company.Id };
+        vacancy.UpdateDraft(input.Title, input.Description, input.Requirements, input.City, input.WorkFormat, input.SalaryFrom, input.SalaryTo);
         dbContext.Vacancies.Add(vacancy);
         await dbContext.SaveChangesAsync();
         return Results.Created($"/api/vacancies/{vacancy.Id}", ToResponse(vacancy));
@@ -95,8 +92,15 @@ public static class EmployerEndpoints
         if (validation is not null) return Results.BadRequest(new ApiError("validation_error", validation));
         var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
         if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        if (vacancy.Status != VacancyStatus.Draft) return Results.Conflict(new ApiError("vacancy_not_draft", "Редактировать можно только черновик."));
-        Apply(input, vacancy);
+        try
+        {
+            vacancy.UpdateDraft(input.Title, input.Description, input.Requirements, input.City, input.WorkFormat, input.SalaryFrom, input.SalaryTo);
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
+
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(vacancy));
     }
@@ -105,10 +109,15 @@ public static class EmployerEndpoints
     {
         var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
         if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        if (vacancy.Status != VacancyStatus.Draft) return Results.Conflict(new ApiError("invalid_vacancy_status", "Опубликовать можно только черновик."));
-        vacancy.Status = VacancyStatus.Published;
-        vacancy.PublishedAt = DateTimeOffset.UtcNow;
-        vacancy.UpdatedAt = DateTimeOffset.UtcNow;
+        try
+        {
+            vacancy.Publish();
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
+
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(vacancy));
     }
@@ -117,10 +126,15 @@ public static class EmployerEndpoints
     {
         var vacancy = await FindOwnedVacancyAsync(vacancyId, context, users, dbContext);
         if (vacancy is null) return Results.NotFound(new ApiError("vacancy_not_found", "Вакансия не найдена."));
-        if (vacancy.Status != VacancyStatus.Published) return Results.Conflict(new ApiError("invalid_vacancy_status", "Закрыть можно только опубликованную вакансию."));
-        vacancy.Status = VacancyStatus.Closed;
-        vacancy.ClosedAt = DateTimeOffset.UtcNow;
-        vacancy.UpdatedAt = DateTimeOffset.UtcNow;
+        try
+        {
+            vacancy.Close();
+        }
+        catch (DomainRuleException ex)
+        {
+            return Results.Conflict(new ApiError(ex.Code, ex.Message));
+        }
+
         await dbContext.SaveChangesAsync();
         return Results.Ok(ToResponse(vacancy));
     }
@@ -138,18 +152,6 @@ public static class EmployerEndpoints
         if (company is null) return null;
         return await dbContext.Vacancies.Include(item => item.Company)
             .SingleOrDefaultAsync(item => item.Id == id && item.CompanyId == company.Id);
-    }
-
-    private static void Apply(VacancyInput input, Vacancy vacancy)
-    {
-        vacancy.Title = input.Title.Trim();
-        vacancy.Description = input.Description.Trim();
-        vacancy.Requirements = input.Requirements.Trim();
-        vacancy.City = input.City.Trim();
-        vacancy.WorkFormat = input.WorkFormat;
-        vacancy.SalaryFrom = input.SalaryFrom;
-        vacancy.SalaryTo = input.SalaryTo;
-        vacancy.UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     private static string? ValidateCompany(CompanyInput input) =>
