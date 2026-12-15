@@ -7,6 +7,7 @@ namespace JobMatch.Application.Applications;
 public sealed record ApplicationDto(
     Guid Id,
     Guid VacancyId,
+    string VacancyTitle,
     string Status,
     string? CoverLetter,
     JsonElement ResumeSnapshot,
