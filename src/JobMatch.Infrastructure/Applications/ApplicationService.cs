@@ -31,6 +31,7 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
         }
 
         var repeated = await dbContext.Applications
+            .Include(item => item.Vacancy)
             .SingleOrDefaultAsync(item => item.CandidateProfileId == profile.Id && item.IdempotencyKey == key, cancellationToken);
         if (repeated is not null)
         {
@@ -113,6 +114,7 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
         if (profile is null) return [];
 
         var applications = await dbContext.Applications
+            .Include(item => item.Vacancy)
             .Where(item => item.CandidateProfileId == profile.Id)
             .OrderByDescending(item => item.SubmittedAt)
             .ToListAsync(cancellationToken);
@@ -128,7 +130,9 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
         var profile = await GetCandidateAsync(userId, includeResume: false, cancellationToken);
         var application = profile is null
             ? null
-            : await dbContext.Applications.SingleOrDefaultAsync(
+            : await dbContext.Applications
+                .Include(item => item.Vacancy)
+                .SingleOrDefaultAsync(
                 item => item.Id == applicationId && item.CandidateProfileId == profile.Id,
                 cancellationToken);
         if (application is null)
@@ -177,6 +181,7 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
         }
 
         var applications = await dbContext.Applications
+            .Include(item => item.Vacancy)
             .Where(item => item.VacancyId == vacancyId)
             .OrderByDescending(item => item.SubmittedAt)
             .ToListAsync(cancellationToken);
@@ -248,6 +253,7 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
     private static ApplicationDto ToDto(JobApplication application) => new(
         application.Id,
         application.VacancyId,
+        application.Vacancy.Title,
         application.Status.ToString(),
         application.CoverLetter,
         ResumeSnapshotJson.Normalize(application.ResumeSnapshot.RootElement),

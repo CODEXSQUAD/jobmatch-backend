@@ -224,13 +224,30 @@ public sealed class AuthEndpointTests : IClassFixture<WebApplicationFactory<Prog
         firstRequest.Headers.Add("Idempotency-Key", "application-test-key");
         var first = await client.SendAsync(firstRequest);
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var createdApplication = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Разработчик", createdApplication.GetProperty("vacancyTitle").GetString());
 
         using var retryRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/vacancies/{vacancyId}/applications")
         {
             Content = JsonContent.Create(new { coverLetter = "Хочу в команду" }),
         };
         retryRequest.Headers.Add("Idempotency-Key", "application-test-key");
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(retryRequest)).StatusCode);
+        var retry = await client.SendAsync(retryRequest);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var repeatedApplication = await retry.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Разработчик", repeatedApplication.GetProperty("vacancyTitle").GetString());
+
+        var applications = await client.GetFromJsonAsync<JsonElement[]>("/api/applications/me");
+        Assert.NotNull(applications);
+        Assert.Single(applications);
+        Assert.Equal("Разработчик", applications[0].GetProperty("vacancyTitle").GetString());
+
+        var applicationId = createdApplication.GetProperty("id").GetGuid();
+        var withdrawn = await client.PostAsync($"/api/applications/{applicationId}/withdraw", null);
+        Assert.Equal(HttpStatusCode.OK, withdrawn.StatusCode);
+        var withdrawnApplication = await withdrawn.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Разработчик", withdrawnApplication.GetProperty("vacancyTitle").GetString());
+        Assert.Equal("Withdrawn", withdrawnApplication.GetProperty("status").GetString());
 
         var credits = await client.GetFromJsonAsync<JsonElement>("/api/credits/me");
         Assert.Equal(4, credits.GetProperty("balance").GetInt32());
