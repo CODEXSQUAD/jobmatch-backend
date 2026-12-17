@@ -54,11 +54,6 @@ if (app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/health", () =>
-    Results.Ok(new { status = "ok" }))
-    .WithName("Health")
-    .WithSummary("Проверка работоспособности API");
-
 app.MapVacancyEndpoints();
 app.MapAuthEndpoints();
 app.MapResumeEndpoints();

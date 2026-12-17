@@ -1,9 +1,5 @@
 @JobMatch.Api_HostAddress = http://localhost:5140
 
-### Проверить, что API отвечает
-GET {{JobMatch.Api_HostAddress}}/health
-Accept: application/json
-
 ### Получить первую страницу опубликованных вакансий
 GET {{JobMatch.Api_HostAddress}}/api/vacancies?page=1&pageSize=20
 Accept: application/json
