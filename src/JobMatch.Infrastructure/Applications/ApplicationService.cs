@@ -57,8 +57,8 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
             return ServiceResult<ApplicationDto>.Conflict("credit_account_not_found", "Счёт откликов не найден.");
         }
 
-        var today = MoscowToday();
-        account.ResetIfNeeded(today);
+        var today = MoscowCalendar.GetDate(DateTimeOffset.UtcNow);
+        var reset = account.ResetIfNeeded(today);
 
         var snapshot = ResumeService.ToDto(profile);
         var application = new JobApplication
@@ -89,6 +89,10 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
             ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
             : null;
         dbContext.Applications.Add(application);
+        if (reset is not null)
+        {
+            dbContext.CreditTransactions.Add(reset);
+        }
         dbContext.CreditTransactions.Add(debit);
         try
         {
@@ -164,7 +168,7 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
             return ServiceResult<CreditBalanceDto>.NotFound("credit_account_not_found", "Счёт откликов не найден.");
         }
 
-        var today = MoscowToday();
+        var today = MoscowCalendar.GetDate(DateTimeOffset.UtcNow);
         var balance = account.GetAvailableBalance(today);
         return ServiceResult<CreditBalanceDto>.Ok(new CreditBalanceDto(today, balance, account.DailyLimit));
     }
@@ -260,11 +264,4 @@ public sealed class ApplicationService(JobMatchDbContext dbContext) : IApplicati
         application.SnapshotVersion,
         application.SubmittedAt);
 
-    private static DateOnly MoscowToday()
-    {
-        TimeZoneInfo zone;
-        try { zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Moscow"); }
-        catch (TimeZoneNotFoundException) { zone = TimeZoneInfo.FindSystemTimeZoneById("Russian Standard Time"); }
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime);
-    }
 }

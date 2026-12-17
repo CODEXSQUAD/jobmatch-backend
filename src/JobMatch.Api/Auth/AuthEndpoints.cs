@@ -1,4 +1,5 @@
 using JobMatch.Domain;
+using JobMatch.Infrastructure;
 using JobMatch.Infrastructure.Identity;
 using JobMatch.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
@@ -85,7 +86,7 @@ public static class AuthEndpoints
             var profile = new CandidateProfile
             {
                 UserId = user.Id,
-                CreditAccount = CreditAccount.Create(DateOnly.FromDateTime(DateTime.UtcNow)),
+                CreditAccount = CreditAccount.Create(MoscowCalendar.GetDate(DateTimeOffset.UtcNow)),
             };
             dbContext.CandidateProfiles.Add(profile);
             await dbContext.SaveChangesAsync();
