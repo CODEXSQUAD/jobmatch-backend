@@ -8,6 +8,9 @@ namespace JobMatch.Infrastructure.Seeding;
 
 public static class DemoDataSeeder
 {
+    private const string EmployerPassword = "EmployerDemo123!";
+    private const string CandidatePassword = "CandidateDemo123!";
+
     private static readonly DateTimeOffset SeededAt =
         new(2026, 9, 20, 9, 0, 0, TimeSpan.Zero);
 
@@ -21,6 +24,7 @@ public static class DemoDataSeeder
         var vacancies = CreateVacancies();
         var skills = CreateSkills();
         var vacancySkills = CreateVacancySkills();
+        var now = DateTimeOffset.UtcNow;
 
         await AddMissingAsync(
             dbContext.Users,
@@ -44,6 +48,8 @@ public static class DemoDataSeeder
             members,
             member => member.Id,
             cancellationToken);
+        await AddCandidateAsync(dbContext, DemoIds.CandidateUser, 5, now, cancellationToken);
+        await AddCandidateAsync(dbContext, DemoIds.ExhaustedCandidateUser, 0, now, cancellationToken);
         await AddMissingAsync(
             dbContext.Vacancies,
             vacancies,
@@ -91,15 +97,17 @@ public static class DemoDataSeeder
     {
         var users = new[]
         {
-            CreateEmployer(
+            CreateUser(
                 DemoIds.NorthernCodeUser,
-                "employer.northern-code@example.test"),
-            CreateEmployer(
+                "employer.northern-code@example.test", UserRole.Employer),
+            CreateUser(
                 DemoIds.VolgaAnalyticsUser,
-                "employer.volga-analytics@example.test"),
-            CreateEmployer(
+                "employer.volga-analytics@example.test", UserRole.Employer),
+            CreateUser(
                 DemoIds.UralRoboticsUser,
-                "employer.ural-robotics@example.test")
+                "employer.ural-robotics@example.test", UserRole.Employer),
+            CreateUser(DemoIds.CandidateUser, "candidate.demo@example.test", UserRole.Candidate),
+            CreateUser(DemoIds.ExhaustedCandidateUser, "candidate.exhausted@example.test", UserRole.Candidate)
         };
 
         var passwordHasher = new PasswordHasher<ApplicationUser>();
@@ -108,13 +116,13 @@ public static class DemoDataSeeder
         {
             user.PasswordHash = passwordHasher.HashPassword(
                 user,
-                "EmployerDemo123!");
+                user.Role == UserRole.Employer ? EmployerPassword : CandidatePassword);
         }
 
         return users;
     }
 
-    private static ApplicationUser CreateEmployer(Guid id, string email)
+    private static ApplicationUser CreateUser(Guid id, string email, UserRole role)
     {
         var normalizedEmail = email.ToUpperInvariant();
 
@@ -126,11 +134,49 @@ public static class DemoDataSeeder
             Email = email,
             NormalizedEmail = normalizedEmail,
             EmailConfirmed = true,
-            Role = UserRole.Employer,
+            Role = role,
             IsActive = true,
             CreatedAt = SeededAt,
             UpdatedAt = SeededAt
         };
+    }
+
+    private static async Task AddCandidateAsync(
+        JobMatchDbContext dbContext,
+        Guid userId,
+        int initialBalance,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var profile = await dbContext.CandidateProfiles
+            .Include(candidate => candidate.Resume)
+            .Include(candidate => candidate.CreditAccount)
+            .SingleOrDefaultAsync(candidate => candidate.UserId == userId, cancellationToken);
+
+        if (profile is null)
+        {
+            profile = new CandidateProfile
+            {
+                UserId = userId,
+                FullName = initialBalance == 0 ? "Соискатель без откликов" : "Демо-соискатель",
+                City = "Москва",
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            dbContext.CandidateProfiles.Add(profile);
+        }
+
+        profile.Resume ??= new Resume
+        {
+            DesiredPosition = "Разработчик C#",
+            Summary = "Вымышленное резюме для демонстрации JobMatch.",
+            ContactEmail = "cv.demo@example.test",
+            ContactPhone = "+10000000000",
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+        profile.CreditAccount ??= CreditAccount.Create(
+            MoscowCalendar.GetDate(now), initialBalance: initialBalance, now: now);
     }
 
     private static Company[] CreateCompanies() =>
@@ -361,6 +407,8 @@ public static class DemoDataSeeder
         public static readonly Guid NorthernCodeUser = new("10000000-0000-4000-8000-000000000001");
         public static readonly Guid VolgaAnalyticsUser = new("10000000-0000-4000-8000-000000000002");
         public static readonly Guid UralRoboticsUser = new("10000000-0000-4000-8000-000000000003");
+        public static readonly Guid CandidateUser = new("10000000-0000-4000-8000-000000000004");
+        public static readonly Guid ExhaustedCandidateUser = new("10000000-0000-4000-8000-000000000005");
 
         public static readonly Guid NorthernCodeCompany = new("20000000-0000-4000-8000-000000000001");
         public static readonly Guid VolgaAnalyticsCompany = new("20000000-0000-4000-8000-000000000002");
