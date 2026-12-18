@@ -1,4 +1,8 @@
 {$DOMAIN:jobplanet.world} {
+	header X-Robots-Tag "noindex, nofollow"
+	basic_auth {
+		{$DEMO_AUTH_USER:demo} {$DEMO_AUTH_PASS_HASH}
+	}
 	encode zstd gzip
 	reverse_proxy frontend:80
 }
