@@ -1,0 +1,8 @@
+{$DOMAIN:jobplanet.world} {
+	encode zstd gzip
+	reverse_proxy frontend:80
+}
+
+www.{$DOMAIN:jobplanet.world} {
+	redir https://{$DOMAIN:jobplanet.world}{uri} permanent
+}
